@@ -3,7 +3,7 @@
 <title>Cuatro contra la horda</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#07090b;font-family:Arial,Helvetica,sans-serif;color:#eee}
-#juego{position:fixed;inset:0}canvas{display:block}
+#juego{position:fixed;inset:0}#juego canvas{display:block;width:100vw!important;height:100vh!important;image-rendering:pixelated;image-rendering:crisp-edges}body:after{content:'';position:fixed;inset:0;pointer-events:none;z-index:8;background:repeating-linear-gradient(0deg,rgba(0,0,0,.14) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.6) 100%)}#hud,.panel{font-family:'Courier New',monospace}#hud *,.panel *{border-radius:0!important;text-shadow:2px 2px 0 #000}button{box-shadow:4px 4px 0 #000}
 .panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,rgba(90,20,16,.55),rgba(0,0,0,.88) 70%);z-index:20}
 .tarjeta{width:min(680px,92vw);background:rgba(12,14,16,.92);border:1px solid #6e2b24;border-radius:14px;padding:28px 34px;box-shadow:0 20px 60px #000;text-align:center}
 h1{margin:0;font-size:52px;letter-spacing:2px;color:#e8e3d8;text-shadow:0 3px 0 #7a1f18}h1 span{color:#c93a2c}
@@ -50,6 +50,7 @@ input{background:#111;border:1px solid #666;color:#fff;border-radius:7px;padding
 <label>Volumen <input type="range" id="vol" min="0" max="100" value="70"></label>
 <label>Sensibilidad <input type="range" id="sens" min="30" max="200" value="100"></label>
 <label>Calidad <select id="calidad"><option value="0">Baja</option><option value="1">Media</option><option value="2" selected>Alta</option></select></label>
+<label>Pixelado estilo Doom <select id="pixel"><option value="540">Suave (540p)</option><option value="360" selected>Doom (360p)</option><option value="240">Extremo (240p)</option></select></label>
 <button id="btnSeguir">Seguir</button><button id="btnSalir" class="sec">Salir al menú</button>
 <div class="controles">El director de la horda decide cuándo respiras… y cuándo no. Si caes, un compañero puede reanimarte con <b>E</b>.</div>
 </div></div>
@@ -66,7 +67,8 @@ let escena,camara,render,reloj,linterna,grupoMapa,lluvia;
 let estado='titulo', capitulo=0, tiempo=0, intensidad=0, tDirector=6, tEspecial=25, evento=null, tEvento=0, finalFase=0;
 let colisionadores=[], interactuables=[], zombis=[], balasVisuales=[], particulas=[], recogibles=[];
 let teclas={}, yaw=0, pitch=0, ratonAbajo=false;
-const ajustes={volumen:.7,sensibilidad:1,calidad:2,silencio:false};
+const ajustes={volumen:.7,sensibilidad:1,calidad:2,pixel:360,silencio:false};
+function aplicarPixelado(){if(!render||!camara)return;const escala=Math.min(1,ajustes.pixel/innerHeight);render.setPixelRatio(1);render.setSize(Math.max(320,Math.round(innerWidth*escala)),Math.max(200,Math.round(innerHeight*escala)),false);render.domElement.style.width='100vw';render.domElement.style.height='100vh';camara.aspect=innerWidth/innerHeight;camara.updateProjectionMatrix();}
 const ARMAS={
  pistola:{nombre:'Pistola',dano:34,cadencia:.28,cargador:15,recarga:1.1,perdigones:1,dispersion:.012,auto:false,sonido:180},
  escopeta:{nombre:'Escopeta',dano:16,cadencia:.95,cargador:6,recarga:2.2,perdigones:8,dispersion:.07,auto:false,sonido:90},
@@ -102,18 +104,22 @@ function textura(color,detalle){const c=document.createElement('canvas');c.width
  if(detalle==='ladrillo'){x.strokeStyle='rgba(0,0,0,.45)';for(let y=0;y<256;y+=32){x.beginPath();x.moveTo(0,y);x.lineTo(256,y);x.stroke();
   for(let xx=(y/32%2)*32;xx<256;xx+=64){x.beginPath();x.moveTo(xx,y);x.lineTo(xx,y+32);x.stroke();}}}
  if(detalle==='asfalto'){x.strokeStyle='rgba(255,255,255,.16)';x.setLineDash([24,20]);x.lineWidth=5;x.beginPath();x.moveTo(128,0);x.lineTo(128,256);x.stroke();}
- const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;return t;}
+ try{const img=x.getImageData(0,0,256,256),d=img.data,bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+  for(let yy=0;yy<256;yy++)for(let xx=0;xx<256;xx++){const i=(yy*256+xx)*4,um=(bayer[(yy%4)*4+xx%4]/16-.5)*20;
+   for(let k=0;k<3;k++)d[i+k]=Math.round(clamp(d[i+k]+um,0,255)/34)*34;}x.putImageData(img,0,0);}catch(e){}
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;
+ t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestMipmapNearestFilter;t.anisotropy=1;return t;}
 const MAT={
- asfalto:new THREE.MeshStandardMaterial({map:textura('#33373b','asfalto'),roughness:.95}),
- suelo:new THREE.MeshStandardMaterial({map:textura('#4a4d4a'),roughness:1}),
- ladrillo:new THREE.MeshStandardMaterial({map:textura('#6e463c','ladrillo'),roughness:.9}),
- hormigon:new THREE.MeshStandardMaterial({map:textura('#777c7e'),roughness:.95}),
- metal:new THREE.MeshStandardMaterial({color:0x5d6a70,roughness:.45,metalness:.65}),
- oscuro:new THREE.MeshStandardMaterial({color:0x22262a,roughness:.9}),
- madera:new THREE.MeshStandardMaterial({map:textura('#7a5a38'),roughness:.9}),
- rojo:new THREE.MeshStandardMaterial({color:0x8c2f26,roughness:.7}),
- cristal:new THREE.MeshStandardMaterial({color:0x9fc4cc,roughness:.15,metalness:.2,transparent:true,opacity:.45}),
- blanco:new THREE.MeshStandardMaterial({color:0xd8d5cc,roughness:.85})};
+ asfalto:new THREE.MeshStandardMaterial({flatShading:true,map:textura('#33373b','asfalto'),roughness:.95}),
+ suelo:new THREE.MeshStandardMaterial({flatShading:true,map:textura('#4a4d4a'),roughness:1}),
+ ladrillo:new THREE.MeshStandardMaterial({flatShading:true,map:textura('#6e463c','ladrillo'),roughness:.9}),
+ hormigon:new THREE.MeshStandardMaterial({flatShading:true,map:textura('#777c7e'),roughness:.95}),
+ metal:new THREE.MeshStandardMaterial({flatShading:true,color:0x5d6a70,roughness:.45,metalness:.65}),
+ oscuro:new THREE.MeshStandardMaterial({flatShading:true,color:0x22262a,roughness:.9}),
+ madera:new THREE.MeshStandardMaterial({flatShading:true,map:textura('#7a5a38'),roughness:.9}),
+ rojo:new THREE.MeshStandardMaterial({flatShading:true,color:0x8c2f26,roughness:.7}),
+ cristal:new THREE.MeshStandardMaterial({flatShading:true,color:0x9fc4cc,roughness:.15,metalness:.2,transparent:true,opacity:.45}),
+ blanco:new THREE.MeshStandardMaterial({flatShading:true,color:0xd8d5cc,roughness:.85})};
 const GEO_CAJA=new THREE.BoxGeometry(1,1,1);
 function caja(padre,x,y,z,sx,sy,sz,mat,colisiona=true,rotY=0){const m=new THREE.Mesh(GEO_CAJA,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.rotation.y=rotY;
  m.castShadow=sy>1;m.receiveShadow=true;padre.add(m);
@@ -122,10 +128,10 @@ function caja(padre,x,y,z,sx,sy,sz,mat,colisiona=true,rotY=0){const m=new THREE.
 function cartel(texto,x,y,z,rotY=0,color='#e8e0cc',fondo='#26303a'){const c=document.createElement('canvas');c.width=512;c.height=128;const g=c.getContext('2d');
  g.fillStyle=fondo;g.fillRect(0,0,512,128);g.strokeStyle=color;g.lineWidth=6;g.strokeRect(8,8,496,112);
  g.fillStyle=color;g.font='bold 52px Arial';g.textAlign='center';g.textBaseline='middle';g.fillText(texto,256,68);
- const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestFilter;
  const m=new THREE.Mesh(new THREE.PlaneGeometry(6,1.5),new THREE.MeshBasicMaterial({map:t}));m.position.set(x,y,z);m.rotation.y=rotY;grupoMapa.add(m);return m;}
 function coche(x,z,rotY,color){const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rotY;grupoMapa.add(g);
- const pintura=new THREE.MeshStandardMaterial({color,roughness:.35,metalness:.5});
+ const pintura=new THREE.MeshStandardMaterial({flatShading:true,color,roughness:.35,metalness:.5});
  caja(g,0,.55,0,1.8,.75,4.3,pintura,false);caja(g,0,1.15,-.2,1.6,.65,2.1,MAT.cristal,false);
  [[-.8,-1.45],[.8,-1.45],[-.8,1.45],[.8,1.45]].forEach(p=>{const r=new THREE.Mesh(new THREE.CylinderGeometry(.36,.36,.28,12),MAT.oscuro);
   r.rotation.z=Math.PI/2;r.position.set(p[0],.36,p[1]);g.add(r);});
@@ -136,15 +142,15 @@ function farola(x,z){caja(grupoMapa,x,2.4,z,.16,4.8,.16,MAT.metal);const b=new T
  const l=new THREE.PointLight(0xffc98a,14,17,1.8);l.position.set(x,4.8,z);grupoMapa.add(l);}
 // ---------- personajes en código ----------
 function humanoide(color,escala=1,piel=0xc9a184){const g=new THREE.Group();const p={};
- const matRopa=new THREE.MeshStandardMaterial({color,roughness:.9});
- const matPiel=new THREE.MeshStandardMaterial({color:piel,roughness:.8});
- const matPantalon=new THREE.MeshStandardMaterial({color:0x2c3138,roughness:.95});
+ const matRopa=new THREE.MeshStandardMaterial({flatShading:true,color,roughness:.9});
+ const matPiel=new THREE.MeshStandardMaterial({flatShading:true,color:piel,roughness:.8});
+ const matPantalon=new THREE.MeshStandardMaterial({flatShading:true,color:0x2c3138,roughness:.95});
  function parte(nombre,padre,x,y,z,sx,sy,sz,mat){const piv=new THREE.Group();piv.position.set(x,y,z);padre.add(piv);
   const m=new THREE.Mesh(GEO_CAJA,mat);m.scale.set(sx,sy,sz);m.position.y=-sy/2;m.castShadow=true;piv.add(m);p[nombre]=piv;return piv;}
  const torso=new THREE.Mesh(GEO_CAJA,matRopa);torso.scale.set(.52,.72,.3);torso.position.y=1.12;torso.castShadow=true;g.add(torso);p.torso=torso;
  const cabeza=new THREE.Group();cabeza.position.y=1.52;g.add(cabeza);p.cabeza=cabeza;
  const cara=new THREE.Mesh(new THREE.SphereGeometry(.19,14,12),matPiel);cara.position.y=.16;cara.castShadow=true;cabeza.add(cara);
- const pelo=new THREE.Mesh(new THREE.SphereGeometry(.2,14,10,0,Math.PI*2,0,1.5),new THREE.MeshStandardMaterial({color:0x2a2019,roughness:1}));
+ const pelo=new THREE.Mesh(new THREE.SphereGeometry(.2,14,10,0,Math.PI*2,0,1.5),new THREE.MeshStandardMaterial({flatShading:true,color:0x2a2019,roughness:1}));
  pelo.position.y=.2;cabeza.add(pelo);
  [-.07,.07].forEach(x=>{const ojo=new THREE.Mesh(new THREE.SphereGeometry(.025,8,6),new THREE.MeshBasicMaterial({color:0x111111}));
   ojo.position.set(x,.18,.175);cabeza.add(ojo);});
@@ -181,7 +187,7 @@ function refugioSeguro(x,z,rotY=0){ // habitación con puerta roja y mesa de arm
  ponerRecogible('escopeta',x-3.8,z-2.8);ponerRecogible('subfusil',x-2.2,z-2.8);
  ponerRecogible('rifle',x+2.4,z-2.8);ponerRecogible('botiquin',x+3.9,z-2.8);ponerRecogible('municion',x,z-3.2);}
 function ponerRecogible(tipo,x,z){const colores={escopeta:0x8a5a30,subfusil:0x333a40,rifle:0x4a5a3a,botiquin:0xffffff,municion:0xc9a83e,bomba:0x777777,pastillas:0xe8e0f0};
- const m=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({color:colores[tipo]||0xffffff,roughness:.6}));
+ const m=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({flatShading:true,color:colores[tipo]||0xffffff,roughness:.6}));
  m.scale.set(tipo==='botiquin'?.5:.9,.18,.3);m.position.set(x,.85,z);m.castShadow=true;grupoMapa.add(m);
  if(tipo==='botiquin'){const cruz=new THREE.Mesh(GEO_CAJA,new THREE.MeshBasicMaterial({color:0xc93a2c}));cruz.scale.set(.34,.2,.1);cruz.position.set(x,.87,z+.12);grupoMapa.add(cruz);}
  const nombres={escopeta:'Escopeta',subfusil:'Subfusil',rifle:'Rifle de asalto',botiquin:'Botiquín',municion:'Munición',bomba:'Bomba de tubo',pastillas:'Pastillas'};
@@ -220,7 +226,7 @@ function construirCapitulo(n){
   for(const x of[-9,-3,3,9]){caja(grupoMapa,x,.18,-70,.22,.1,150,MAT.metal,false);caja(grupoMapa,x+.8,.18,-70,.22,.1,150,MAT.metal,false);}
   cartel('ESTACIÓN CENTRAL',0,6,-34,0);edificio(-21,-40,10,50,10,MAT.hormigon);edificio(21,-90,10,60,10,MAT.hormigon);
   // vagones
-  for(const v of[[-6,-48],[6,-76],[-6,-104]]){caja(grupoMapa,v[0],1.9,v[1],3.4,3,17,new THREE.MeshStandardMaterial({color:0x4a5e6e,roughness:.4,metalness:.5}));
+  for(const v of[[-6,-48],[6,-76],[-6,-104]]){caja(grupoMapa,v[0],1.9,v[1],3.4,3,17,new THREE.MeshStandardMaterial({flatShading:true,color:0x4a5e6e,roughness:.4,metalness:.5}));
    caja(grupoMapa,v[0],3.7,v[1],3.6,.35,17.4,MAT.oscuro,false);
    for(let i=0;i<6;i++)caja(grupoMapa,v[0]+(v[0]<0?1.73:-1.73),2.5,v[1]-7+i*2.8,1.5,1,.06,MAT.cristal,false);}
   for(let i=0;i<18;i++)caja(grupoMapa,rnd(-13,13),.6,rnd(-130,-14),1.3,1.2,1.3,Math.random()<.5?MAT.madera:MAT.metal);
@@ -229,10 +235,10 @@ function construirCapitulo(n){
   ponerRecogible('botiquin',-14,-62);ponerRecogible('bomba',14,-96);ponerRecogible('municion',-14,-118);
   refugioSeguro(0,-140);
  }else{sueloCapitulo(62,170,MAT.hormigon);
-  const mar=new THREE.Mesh(new THREE.PlaneGeometry(220,90),new THREE.MeshStandardMaterial({color:0x14303e,roughness:.15,metalness:.3}));
+  const mar=new THREE.Mesh(new THREE.PlaneGeometry(220,90),new THREE.MeshStandardMaterial({flatShading:true,color:0x14303e,roughness:.15,metalness:.3}));
   mar.rotation.x=-Math.PI/2;mar.position.set(0,-.4,-185);grupoMapa.add(mar);
   for(let i=0;i<7;i++){const cont=caja(grupoMapa,(i%2?17:-17),1.5,-24-i*15,5,3,10,
-   new THREE.MeshStandardMaterial({color:[0x7a3a2e,0x2e5a6e,0x5e6e2e,0x6e5a2e][i%4],roughness:.6,metalness:.4}));
+   new THREE.MeshStandardMaterial({flatShading:true,color:[0x7a3a2e,0x2e5a6e,0x5e6e2e,0x6e5a2e][i%4],roughness:.6,metalness:.4}));
    caja(grupoMapa,(i%2?17:-17),4.5,-24-i*15,5,3,10,MAT.metal);}
   cartel('PUERTO VIEJO',0,6,-30,0);coche(-4,-40,.4,0x555f66);coche(5,-82,-.3,0x6e2e2e);
   for(let i=0;i<16;i++)caja(grupoMapa,rnd(-9,9),.6,rnd(-118,-14),1.2,1.2,1.2,MAT.madera);
@@ -244,7 +250,7 @@ function construirCapitulo(n){
   interactuables.push({x:-4,z:-126.5,radio:3.4,texto:'E — Llamar al barco por radio',accion:llamarBarco});
   ponerRecogible('municion',4,-126);ponerRecogible('botiquin',6,-128);ponerRecogible('bomba',2,-130);
   barco=new THREE.Group();barco.position.set(0,0,-205);grupoMapa.add(barco);
-  caja(barco,0,1.4,0,7,2.8,20,new THREE.MeshStandardMaterial({color:0x8c3b2e,roughness:.6}),false);
+  caja(barco,0,1.4,0,7,2.8,20,new THREE.MeshStandardMaterial({flatShading:true,color:0x8c3b2e,roughness:.6}),false);
   caja(barco,0,4,3,4.6,3,6,MAT.blanco,false);caja(barco,0,8,-2,.3,9,.3,MAT.metal,false);
   cartel('LA GAVIOTA',0,3.2,-194.6,0,'#fff','#26303a');
  }
@@ -283,7 +289,7 @@ const NOMBRES_ESP={saltador:'¡SALTADOR!',estrangulador:'¡ESTRANGULADOR!',hinch
 function generarZombi(tipo,x,z){const t=TIPOS[tipo];const h=humanoide(t.color,t.escala,t.piel);
  if(tipo==='hinchado')h.partes.torso.scale.set(.85,.95,.62);
  if(tipo==='brutamontes'){h.partes.torso.scale.set(.95,1,.6);h.partes.brazoI.scale.set(1.7,1.25,1.7);h.partes.brazoD.scale.set(1.7,1.25,1.7);}
- if(tipo==='gritona'){const pelo=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({color:0x181410,roughness:1}));
+ if(tipo==='gritona'){const pelo=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({flatShading:true,color:0x181410,roughness:1}));
   pelo.scale.set(.4,.85,.12);pelo.position.set(0,-.1,.14);h.partes.cabeza.add(pelo);}
  h.grupo.position.set(x,0,z);escena.add(h.grupo);
  const zombi={tipo,pos:new THREE.Vector3(x,0,z),salud:t.salud,vel:t.vel*rnd(.85,1.2),dano:t.dano,grupo:h.grupo,partes:h.partes,
@@ -320,7 +326,7 @@ function matarZombi(z){z.estado='muerto';z.tMuerte=0;z.grupo.rotation.x=-Math.PI
   for(let i=0;i<6;i++){const p=puntoAparicion();generarZombi('comun',p.x,p.z);}}
  else particulasEn(z.pos,0x7a1f18,14);}
 function particulasEn(pos,color,n){for(let i=0;i<n;i++){const m=new THREE.Mesh(GEO_CAJA,new THREE.MeshBasicMaterial({color}));
- m.scale.setScalar(rnd(.05,.14));m.position.copy(pos).y=rnd(.6,1.6);escena.add(m);
+ m.scale.setScalar(rnd(.09,.2));m.position.copy(pos).y=rnd(.6,1.6);escena.add(m);
  particulas.push({malla:m,vel:new THREE.Vector3(rnd(-2,2),rnd(1,3.4),rnd(-2,2)),vida:rnd(.4,.9)});}}
 // ---------- colisiones ----------
 function colisiona(pos,radio){for(const c of colisionadores){if(c.alto<.45)continue;
@@ -450,13 +456,13 @@ function reanimar(caido,quien){caido.caido=false;caido.salud=35;caido.sangrado=1
 // ---------- jugador ----------
 let vistaArma=null;
 function crearVistaArma(){vistaArma=new THREE.Group();
- const cuerpo=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({color:0x2c3136,roughness:.4,metalness:.6}));
+ const cuerpo=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({flatShading:true,color:0x2c3136,roughness:.4,metalness:.6}));
  cuerpo.scale.set(.07,.11,.52);vistaArma.add(cuerpo);
  const canon=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,.3,8),MAT.metal);
  canon.rotation.x=Math.PI/2;canon.position.set(0,.03,-.38);vistaArma.add(canon);
- const mano=new THREE.Mesh(new THREE.SphereGeometry(.055,10,8),new THREE.MeshStandardMaterial({color:0xc9a184,roughness:.8}));
+ const mano=new THREE.Mesh(new THREE.SphereGeometry(.055,10,8),new THREE.MeshStandardMaterial({flatShading:true,color:0xc9a184,roughness:.8}));
  mano.position.set(0,-.09,.12);vistaArma.add(mano);
- const manga=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({color:0x8c3b2e,roughness:.9}));
+ const manga=new THREE.Mesh(GEO_CAJA,new THREE.MeshStandardMaterial({flatShading:true,color:0x8c3b2e,roughness:.9}));
  manga.scale.set(.11,.11,.3);manga.position.set(.02,-.13,.3);vistaArma.add(manga);
  vistaArma.position.set(.2,-.2,-.62);vistaArma.scale.setScalar(.72);camara.add(vistaArma);}
 function actualizarJugador(dt){yo.tDisparo-=dt;yo.tEmpujon-=dt;
@@ -587,15 +593,15 @@ function enviarEntrada(dt){if(red.rol!=='invitado'||!red.conexion||!red.conexion
   correr:!!(teclas['ShiftLeft']||teclas['ShiftRight']),recargar:!!teclas['KeyR'],interactuar:!!teclas['KeyE']});}
 // ---------- arranque ----------
 function iniciar(){escena=new THREE.Scene();escena.background=new THREE.Color(0x0d141c);
- escena.fog=new THREE.FogExp2(0x0d141c,.016);
+ escena.fog=new THREE.FogExp2(0x0d141c,.021);
  camara=new THREE.PerspectiveCamera(74,innerWidth/innerHeight,.08,320);
- render=new THREE.WebGLRenderer({antialias:true});
- render.setSize(innerWidth,innerHeight);render.setPixelRatio(Math.min(devicePixelRatio,ajustes.calidad===2?1.6:1));
- render.shadowMap.enabled=true;render.shadowMap.type=THREE.PCFSoftShadowMap;
+ render=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+ render.outputColorSpace=THREE.SRGBColorSpace;render.toneMapping=THREE.ACESFilmicToneMapping;render.toneMappingExposure=1.38;aplicarPixelado();
+ render.shadowMap.enabled=true;render.shadowMap.type=THREE.BasicShadowMap;
  $('juego').appendChild(render.domElement);escena.add(camara);
  escena.add(new THREE.HemisphereLight(0x8fa8c0,0x1c1a16,.85));
  const luna=new THREE.DirectionalLight(0xbdd2e8,1.1);luna.position.set(30,60,20);
- luna.castShadow=true;luna.shadow.mapSize.set(1024,1024);
+ luna.castShadow=true;luna.shadow.mapSize.set(1024,1024);luna.shadow.bias=-0.0008;luna.shadow.normalBias=.06;
  luna.shadow.camera.left=-45;luna.shadow.camera.right=45;luna.shadow.camera.top=45;luna.shadow.camera.bottom=-45;
  escena.add(luna);escena.userData.luna=luna;
  linterna=new THREE.SpotLight(0xfff2d8,60,34,.5,.45,1.4);camara.add(linterna);
@@ -604,13 +610,13 @@ function iniciar(){escena=new THREE.Scene();escena.background=new THREE.Color(0x
  const n=900,pos=new Float32Array(n*3);
  for(let i=0;i<n;i++){pos[i*3]=rnd(-35,35);pos[i*3+1]=rnd(0,26);pos[i*3+2]=rnd(-35,35);}
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
- lluvia=new THREE.Points(geo,new THREE.PointsMaterial({color:0x9db8cc,size:.07,transparent:true,opacity:.55}));
+ lluvia=new THREE.Points(geo,new THREE.PointsMaterial({color:0x9db8cc,size:.14,transparent:true,opacity:.55}));
  escena.add(lluvia);
  equipo.forEach(s=>{const h=humanoide(s.color,1);s.grupo=h.grupo;s.partes=h.partes;escena.add(h.grupo);});
  yo.grupo.visible=false;
  crearVistaArma();construirCapitulo(0);
  reloj=new THREE.Clock();render.setAnimationLoop(bucle);
- addEventListener('resize',()=>{camara.aspect=innerWidth/innerHeight;camara.updateProjectionMatrix();render.setSize(innerWidth,innerHeight);});}
+ addEventListener('resize',aplicarPixelado);}
 function iniciarPartida(){audio();capitulo=0;
  equipo.forEach((s,i)=>{s.bot=i>0;s.remoto=false;s.salud=100;s.caido=false;s.muerto=false;s.arma='pistola';s.arma2=null;
   s.cargadores={pistola:15,escopeta:6,subfusil:40,rifle:30};s.reserva={escopeta:0,subfusil:0,rifle:0};s.botiquin=1;s.bombas=1;
@@ -673,9 +679,9 @@ $('btnSalir').onclick=()=>location.reload();
 $('btnOtra').onclick=()=>iniciarPartida();
 $('vol').oninput=e=>{ajustes.volumen=e.target.value/100;if(ganancia&&!ajustes.silencio)ganancia.gain.value=ajustes.volumen;};
 $('sens').oninput=e=>ajustes.sensibilidad=e.target.value/100;
-$('calidad').onchange=e=>{ajustes.calidad=+e.target.value;
- render.setPixelRatio(Math.min(devicePixelRatio,ajustes.calidad===2?1.6:ajustes.calidad===1?1.25:.8));
+$('calidad').onchange=e=>{ajustes.calidad=+e.target.value;aplicarPixelado();
  render.shadowMap.enabled=ajustes.calidad>0;};
+$('pixel').onchange=e=>{ajustes.pixel=+e.target.value;aplicarPixelado();};
 iniciar();
 // API de verificación local
 window.__horda={get estado(){return estado},get capitulo(){return capitulo},get zombis(){return zombis.length},
